@@ -367,6 +367,13 @@ export default function InstructorCourseDetailPage({ params }: { params: Promise
               </div>
             ) : (
               (() => {
+                // Helper function to extract numeric value for natural sorting
+                const extractNumericValue = (text: string): number => {
+                  if (!text) return 0;
+                  const match = text.match(/\d+/);
+                  return match ? parseInt(match[0], 10) : 0;
+                };
+
                 // Group materials by folder
                 const groupedMaterials = materials.reduce((acc, material) => {
                   const folder = material.folder_path || 'Root';
@@ -377,9 +384,27 @@ export default function InstructorCourseDetailPage({ params }: { params: Promise
                   return acc;
                 }, {} as Record<string, CourseMaterial[]>);
 
+                // Sort folder names numerically
+                const sortedFolderPaths = Object.keys(groupedMaterials).sort((a, b) => {
+                  // Root always comes first
+                  if (a === 'Root') return -1;
+                  if (b === 'Root') return 1;
+                  
+                  // Extract numeric values for natural sorting
+                  const numA = extractNumericValue(a);
+                  const numB = extractNumericValue(b);
+                  
+                  if (numA !== numB) {
+                    return numA - numB;
+                  }
+                  
+                  // Fall back to string comparison if numeric values are the same
+                  return a.localeCompare(b);
+                });
+
                 return (
                   <div className="space-y-6">
-                    {Object.keys(groupedMaterials).map((folderPath) => {
+                    {sortedFolderPaths.map((folderPath) => {
                       const isExpanded = expandedFolders[folderPath] !== false; // Default to expanded
                       const fileCount = groupedMaterials[folderPath].length;
                       
