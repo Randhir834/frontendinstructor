@@ -79,6 +79,25 @@ export const scheduledClassService = {
   },
 
   /**
+   * Reschedule a class to a new date/time (ISO string)
+   */
+  async rescheduleClass(id: number, scheduledAt: string, durationMinutes?: number): Promise<ScheduledClass> {
+    const response = await api.put(`/live-classes/${id}`, {
+      scheduled_at: scheduledAt,
+      ...(durationMinutes ? { duration_minutes: durationMinutes } : {}),
+    });
+    return response.data.liveClass;
+  },
+
+  /**
+   * Cancel a class (keeps the record, marks it as cancelled and notifies students)
+   */
+  async cancelClass(id: number, reason?: string): Promise<ScheduledClass> {
+    const response = await api.patch(`/live-classes/${id}/cancel`, { reason });
+    return response.data.liveClass;
+  },
+
+  /**
    * Delete a scheduled class
    */
   async deleteScheduledClass(id: number): Promise<void> {

@@ -1,10 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Calendar, Search, Loader2, CalendarX, AlertCircle } from 'lucide-react';
+import { Calendar, Search, Loader2, CalendarX, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { scheduledClassService } from '@/services/scheduledClassService';
 import { ScheduledClass } from '@/types';
 import ScheduledClassCard from '@/components/ui/ScheduledClassCard';
+import ClassActionModal, { ClassAction } from '@/components/ui/ClassActionModal';
 import Button from '@/components/ui/Button';
 import Input from '@/components/ui/Input';
 
@@ -16,7 +17,40 @@ export default function ScheduledClassesPage() {
   
   // Filter states
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'completed'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'upcoming' | 'live' | 'completed' | 'cancelled'>('all');
+
+  // Reschedule / cancel state
+  const [activeAction, setActiveAction] = useState<{ action: ClassAction; cls: ScheduledClass } | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!successMessage) return;
+    const t = setTimeout(() => setSuccessMessage(null), 5000);
+    return () => clearTimeout(t);
+  }, [successMessage]);
+
+  // Merge the server response into the list (the update endpoint doesn't return joined fields)
+  const applyUpdate = (id: number, updated: Partial<ScheduledClass>) => {
+    setClasses((prev) => prev.map((c) => (c.id === id ? { ...c, ...updated, course_title: c.course_title, created_by_name: c.created_by_name, thumbnail_url: c.thumbnail_url } : c)));
+  };
+
+  const handleReschedule = async (scheduledAt: string, durationMinutes: number) => {
+    if (!activeAction) return;
+    const { cls } = activeAction;
+    const updated = await scheduledClassService.rescheduleClass(cls.id, scheduledAt, durationMinutes);
+    applyUpdate(cls.id, updated);
+    setActiveAction(null);
+    setSuccessMessage(`"${cls.title}" was rescheduled. Enrolled students have been notified.`);
+  };
+
+  const handleCancel = async (reason: string) => {
+    if (!activeAction) return;
+    const { cls } = activeAction;
+    const updated = await scheduledClassService.cancelClass(cls.id, reason || undefined);
+    applyUpdate(cls.id, updated);
+    setActiveAction(null);
+    setSuccessMessage(`"${cls.title}" was cancelled. Enrolled students have been notified.`);
+  };
 
   // Fetch scheduled classes
   const fetchScheduledClasses = async () => {
@@ -69,6 +103,9 @@ export default function ScheduledClassesPage() {
         if (statusFilter === 'completed') {
           return cls.status === 'completed' || (classEndTime < now && cls.status === 'scheduled');
         }
+        if (statusFilter === 'cancelled') {
+          return cls.status === 'cancelled';
+        }
         return true;
       });
     }
@@ -89,12 +126,15 @@ export default function ScheduledClassesPage() {
     let upcoming = 0;
     let live = 0;
     let completed = 0;
+    let cancelled = 0;
 
     classes.forEach((cls) => {
       const scheduledDate = new Date(cls.scheduled_at);
       const classEndTime = new Date(scheduledDate.getTime() + cls.duration_minutes * 60000);
       
-      if (scheduledDate > now && cls.status === 'scheduled') {
+      if (cls.status === 'cancelled') {
+        cancelled++;
+      } else if (scheduledDate > now && cls.status === 'scheduled') {
         upcoming++;
       } else if (scheduledDate <= now && now <= classEndTime && cls.status === 'scheduled') {
         live++;
@@ -103,7 +143,7 @@ export default function ScheduledClassesPage() {
       }
     });
 
-    return { upcoming, live, completed, total: classes.length };
+    return { upcoming, live, completed, cancelled, total: classes.length };
   };
 
   const counts = getCounts();
@@ -204,7 +244,7 @@ export default function ScheduledClassesPage() {
         </div>
 
         {/* Status Filter Buttons - Always Visible */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-3">
           <button
             onClick={() => setStatusFilter('all')}
             className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg font-medium text-xs sm:text-sm transition-all touch-manipulation ${
@@ -245,8 +285,29 @@ export default function ScheduledClassesPage() {
           >
             Completed
           </button>
+          <button
+            onClick={() => setStatusFilter('cancelled')}
+            className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-lg font-medium text-xs sm:text-sm transition-all touch-manipulation ${
+              statusFilter === 'cancelled'
+                ? 'bg-gradient-to-r from-red-400 to-red-500 text-white shadow-lg'
+                : 'bg-gray-100 text-gray-700 hover:bg-gray-200 active:bg-gray-300'
+            }`}
+          >
+            Cancelled{counts.cancelled > 0 ? ` (${counts.cancelled})` : ''}
+          </button>
         </div>
       </div>
+
+      {/* Success message */}
+      {successMessage && (
+        <div role="status" className="flex items-start gap-2 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 shadow-sm">
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="flex-1">{successMessage}</span>
+          <button onClick={() => setSuccessMessage(null)} aria-label="Dismiss" className="text-green-600 hover:text-green-800">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
 
       {/* Classes Grid */}
       {filteredClasses.length === 0 ? (
@@ -279,9 +340,24 @@ export default function ScheduledClassesPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5 lg:gap-6">
           {filteredClasses.map((scheduledClass) => (
-            <ScheduledClassCard key={scheduledClass.id} scheduledClass={scheduledClass} />
+            <ScheduledClassCard
+              key={scheduledClass.id}
+              scheduledClass={scheduledClass}
+              onReschedule={(cls) => setActiveAction({ action: 'reschedule', cls })}
+              onCancel={(cls) => setActiveAction({ action: 'cancel', cls })}
+            />
           ))}
         </div>
+      )}
+
+      {activeAction && (
+        <ClassActionModal
+          action={activeAction.action}
+          scheduledClass={activeAction.cls}
+          onClose={() => setActiveAction(null)}
+          onReschedule={handleReschedule}
+          onCancel={handleCancel}
+        />
       )}
     </div>
   );
